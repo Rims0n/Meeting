@@ -1,0 +1,467 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>언제 만날까?</title>
+
+<!-- Firebase SDK -->
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+
+<style>
+  :root{
+    --bg: #10121a;
+    --surface: #1a1d2b;
+    --surface-alt: #232739;
+    --line: #2a2f45;
+    --text: #edebe6;
+    --muted: #8b8fa3;
+    --cold: #2b3044;
+    --amber: #f2a63d;
+    --hot: #f2543d;
+    --green: #34d399;
+    --font: 'Pretendard', 'Apple SD Gothic Neo', 'Malgun Gothic', -apple-system, sans-serif;
+  }
+  *{box-sizing:border-box; margin:0; padding:0;}
+  body{
+    font-family: var(--font);
+    background: radial-gradient(circle at 50% -10%, #1c2036 0%, #10121a 55%);
+    color: var(--text);
+    min-height: 100vh;
+    padding: 24px 16px 60px;
+  }
+  .wrap{ max-width: 480px; margin: 0 auto; }
+  .eyebrow{
+    font-size: 12px; letter-spacing: 0.14em; color: var(--muted);
+    text-transform: uppercase; margin-bottom: 6px; font-weight: 600;
+  }
+  h1{ font-size: 28px; font-weight: 800; letter-spacing: -0.02em; line-height: 1.25; margin-bottom: 6px; }
+  .sub{ color: var(--muted); font-size: 14px; margin-bottom: 28px; line-height:1.5;}
+  .card{ background: var(--surface); border: 1px solid var(--line); border-radius: 18px; padding: 20px; margin-bottom: 16px; }
+  .label{ font-size: 13px; color: var(--muted); margin-bottom: 8px; font-weight:600; }
+  input[type=text]{
+    width: 100%; background: var(--surface-alt); border: 1px solid var(--line); color: var(--text);
+    padding: 12px 14px; border-radius: 12px; font-size: 15px; font-family: var(--font);
+  }
+  input:focus{ outline: 2px solid var(--amber); outline-offset: 1px; }
+  .btn{
+    width: 100%; padding: 14px; border-radius: 12px; border: none; font-size: 15px; font-weight: 700;
+    font-family: var(--font); cursor: pointer; margin-top: 10px; transition: transform 0.08s ease, opacity 0.15s ease;
+  }
+  .btn:active{ transform: scale(0.98); }
+  .btn-primary{ background: linear-gradient(135deg, var(--amber), var(--hot)); color: #1a1200; }
+  .btn-ghost{ background: var(--surface-alt); color: var(--text); border: 1px solid var(--line); }
+  .btn:disabled{ opacity: 0.4; cursor: not-allowed; }
+  .row-gap{ display:flex; gap: 8px; }
+  .row-gap input{ flex:1; }
+  .row-gap .btn{ width: auto; padding: 0 18px; margin-top:0; }
+  .code-badge{
+    display:inline-flex; align-items:center; gap:10px; background: var(--surface-alt);
+    border: 1px dashed var(--amber); padding: 10px 16px; border-radius: 14px; margin-bottom: 18px;
+  }
+  .code-badge .code{ font-size: 20px; font-weight: 800; letter-spacing: 0.08em; color: var(--amber); }
+  .code-badge .copy{ background:none; border:none; color:var(--muted); font-size:12px; cursor:pointer; text-decoration:underline; }
+  .status{ display:flex; align-items:center; gap:6px; font-size:12px; color: var(--muted); margin-bottom:18px; }
+  .dot{ width:7px; height:7px; border-radius:50%; background:#4ade80; animation: pulse 1.6s infinite; }
+  @keyframes pulse{ 0%,100%{opacity:1;} 50%{opacity:0.3;} }
+
+  .cal-header{ display:flex; align-items:center; justify-content:space-between; margin-bottom:14px; }
+  .cal-title{ font-size: 16px; font-weight: 800; }
+  .cal-nav{ display:flex; gap:6px; }
+  .cal-nav button{
+    width: 32px; height: 32px; border-radius: 10px; border: 1px solid var(--line);
+    background: var(--surface-alt); color: var(--text); font-size: 15px; cursor:pointer;
+  }
+  .cal-grid{ display:grid; grid-template-columns: repeat(7, 1fr); gap: 6px; }
+  .cal-dow{ text-align:center; font-size: 11px; color: var(--muted); font-weight:700; padding-bottom: 4px; }
+  .cal-cell{
+    aspect-ratio: 1; border-radius: 10px; display:flex; flex-direction:column; align-items:center; justify-content:center;
+    font-size: 13px; font-weight:600; background: var(--surface-alt); border: 2px solid transparent; cursor:pointer;
+    position:relative; color: var(--text);
+  }
+  .cal-cell.out{ color: #454a5e; cursor: default; background: transparent; }
+  .cal-cell.past{ color: #454a5e; cursor: default; background: transparent; opacity:0.5; }
+  .cal-cell.selected{ border-color: var(--green); }
+  .cal-cell .cnt{ position:absolute; bottom:3px; font-size: 9px; font-weight:800; color: rgba(0,0,0,0.55); }
+  .legend{ display:flex; align-items:center; gap:8px; font-size:11px; color:var(--muted); margin-top:10px; }
+  .legend .sw{ width:12px; height:12px; border-radius:4px; }
+
+  .result-row{ margin-bottom: 14px; }
+  .result-top{ display:flex; justify-content:space-between; align-items:baseline; margin-bottom:6px; }
+  .result-date{ font-size: 14px; font-weight: 700; }
+  .result-count{ font-size: 12px; color: var(--muted); }
+  .heatbar{ height: 10px; border-radius: 999px; background: var(--cold); overflow:hidden; margin-bottom: 6px; }
+  .heatfill{ height:100%; border-radius:999px; transition: width 0.4s ease; }
+  .avatars{ display:flex; flex-wrap:wrap; gap:5px; }
+  .avatar{ font-size: 11px; background: var(--surface-alt); border:1px solid var(--line); padding: 3px 9px; border-radius: 999px; color: var(--muted); }
+  .best-badge{
+    font-size: 11px; background: linear-gradient(135deg, var(--amber), var(--hot));
+    color:#1a1200; padding: 2px 8px; border-radius: 999px; font-weight:800; margin-left:8px;
+  }
+  .empty{ color: var(--muted); font-size: 13px; text-align:center; padding: 20px 0; }
+  .divider{ height:1px; background: var(--line); margin: 20px 0; }
+  .setup-warning{
+    background: #2a1f14; border: 1px solid var(--amber); color: var(--amber);
+    padding: 14px; border-radius: 12px; font-size: 13px; margin-bottom: 16px; line-height:1.5;
+  }
+</style>
+</head>
+<body>
+<div class="wrap" id="app"></div>
+
+<script>
+/* ============================================================
+   1) 아래 firebaseConfig 를 본인 Firebase 프로젝트 값으로 교체하세요.
+      Firebase 콘솔 > 프로젝트 설정 > 내 앱 > SDK 설정 및 구성 에서 복사
+   ============================================================ */
+const firebaseConfig = {
+  apiKey: "AIzaSyDYdqHWmtVy4POkTgZl-6moNLeLMskrQnw",
+  authDomain: "rimson-8eb47.firebaseapp.com",
+  databaseURL: "https://rimson-8eb47-default-rtdb.asia-southeast1.firebasedatabase.app",
+  projectId: "rimson-8eb47",
+  storageBucket: "rimson-8eb47.firebasestorage.app",
+  messagingSenderId: "693580574470",
+  appId: "1:693580574470:web:1a0c9eaeefb0a55b4fb887"
+};
+
+const CONFIG_IS_SET = firebaseConfig.apiKey !== "YOUR_API_KEY";
+let db = null;
+if(CONFIG_IS_SET){
+  firebase.initializeApp(firebaseConfig);
+  db = firebase.database();
+}
+
+const app = document.getElementById('app');
+const today = new Date();
+today.setHours(0,0,0,0);
+
+let state = {
+  stage: 'entry',
+  code: '',
+  joinCodeInput: '',
+  eventData: null,
+  newTitle: '',
+  responses: {},
+  myName: '',
+  myNameSaved: false,
+  mySelected: new Set(),
+  error: '',
+  saved: false,
+  viewYear: today.getFullYear(),
+  viewMonth: today.getMonth()
+};
+
+let responsesListenerRef = null;
+const DOW = ['일','월','화','수','목','금','토'];
+
+function isoOf(y,m,d){
+  return `${y}-${String(m+1).padStart(2,'0')}-${String(d).padStart(2,'0')}`;
+}
+function genCode(){
+  const chars = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+  let c = '';
+  for(let i=0;i<4;i++) c += chars[Math.floor(Math.random()*chars.length)];
+  return c;
+}
+
+function loadEvent(code){
+  return db.ref(`events/${code}`).once('value').then(snap => snap.val());
+}
+function saveEvent(code, data){
+  return db.ref(`events/${code}`).set(data).then(()=>true).catch(()=>false);
+}
+function saveResponse(code, name, dates){
+  // 이름에 . # $ [ ] 같은 문자가 있으면 Firebase 키로 못 쓰므로 안전한 키로 인코딩
+  const key = encodeURIComponent(name);
+  return db.ref(`responses/${code}/${key}`).set({ name, dates }).then(()=>true).catch(()=>false);
+}
+function listenResponses(code, cb){
+  if(responsesListenerRef) responsesListenerRef.off();
+  responsesListenerRef = db.ref(`responses/${code}`);
+  responsesListenerRef.on('value', snap => {
+    const val = snap.val() || {};
+    const out = {};
+    Object.values(val).forEach(entry => { out[entry.name] = entry.dates || []; });
+    cb(out);
+  });
+}
+
+function shareUrl(code){
+  const base = window.location.origin + window.location.pathname;
+  return `${base}?code=${code}`;
+}
+function copyCode(){
+  const url = shareUrl(state.code);
+  if(navigator.clipboard && navigator.clipboard.writeText){
+    navigator.clipboard.writeText(url).then(()=>{
+      const btn = document.getElementById('copyBtn');
+      if(btn){ const orig = btn.textContent; btn.textContent = '복사됨!'; setTimeout(()=>{ btn.textContent = orig; }, 1500); }
+    }).catch(()=>{});
+  }
+}
+function heatColor(ratio){
+  if(ratio <= 0) return 'var(--cold)';
+  const c1=[43,48,68], c2=[242,166,61], c3=[242,84,61];
+  let a,b,t;
+  if(ratio < 0.5){ a=c1; b=c2; t=ratio/0.5; } else { a=c2; b=c3; t=(ratio-0.5)/0.5; }
+  const r=Math.round(a[0]+(b[0]-a[0])*t), g=Math.round(a[1]+(b[1]-a[1])*t), bl=Math.round(a[2]+(b[2]-a[2])*t);
+  return `rgb(${r},${g},${bl})`;
+}
+function fmtShort(iso){
+  const d = new Date(iso+'T00:00:00');
+  return `${d.getMonth()+1}/${d.getDate()} (${DOW[d.getDay()]})`;
+}
+
+function render(){
+  if(!CONFIG_IS_SET){ return renderNoConfig(); }
+  if(state.stage === 'entry') return renderEntry();
+  if(state.stage === 'createTitle') return renderCreate();
+  if(state.stage === 'poll') return renderPoll();
+}
+
+function renderNoConfig(){
+  app.innerHTML = `
+    <div class="eyebrow">설정 필요</div>
+    <h1>Firebase 설정이 안 되어 있어요</h1>
+    <div class="setup-warning">
+      코드 상단의 <b>firebaseConfig</b> 값을 본인 Firebase 프로젝트 값으로 바꿔야 동작해요.
+      Firebase 콘솔 → 프로젝트 설정 → 내 앱 → SDK 설정 및 구성에서 복사해서 붙여넣으세요.
+    </div>
+  `;
+}
+
+function renderEntry(){
+  app.innerHTML = `
+    <div class="eyebrow">약속 조율</div>
+    <h1>언제 만날까?</h1>
+    <div class="sub">달력에서 각자 가능한 날짜를 눌러서, 다 같이 되는 날을 찾아봐요.</div>
+    <div class="card">
+      <div class="label">새로운 약속 만들기</div>
+      <button class="btn btn-primary" id="createBtn">새 약속 만들기</button>
+    </div>
+    <div class="card">
+      <div class="label">이미 코드가 있다면</div>
+      <div class="row-gap">
+        <input type="text" id="joinInput" placeholder="코드 입력 (예: 7QX2)" maxlength="6" value="${state.joinCodeInput}" style="text-transform:uppercase;">
+        <button class="btn btn-ghost" id="joinBtn">참여하기</button>
+      </div>
+      ${state.error ? `<div class="sub" style="color:var(--hot); margin-top:8px;">${state.error}</div>` : ''}
+    </div>
+  `;
+  document.getElementById('createBtn').onclick = () => {
+    state.code = genCode();
+    state.stage = 'createTitle';
+    render();
+  };
+  document.getElementById('joinInput').oninput = (e) => { state.joinCodeInput = e.target.value.toUpperCase(); };
+  document.getElementById('joinBtn').onclick = async () => {
+    const code = state.joinCodeInput.trim().toUpperCase();
+    if(!code) return;
+    state.error = '';
+    const ev = await loadEvent(code);
+    if(!ev){
+      state.error = '존재하지 않는 코드예요. 다시 확인해주세요.';
+      render();
+      return;
+    }
+    state.code = code;
+    state.eventData = ev;
+    state.stage = 'poll';
+    history.replaceState(null, '', `?code=${code}`);
+    listenResponses(code, (resp) => { state.responses = resp; render(); });
+    render();
+  };
+}
+
+function renderCreate(){
+  app.innerHTML = `
+    <div class="eyebrow">약속 코드: ${state.code}</div>
+    <h1>약속 제목을 정해주세요</h1>
+    <div class="sub">날짜는 따로 정하지 않아도 돼요. 다음 화면에서 각자 달력을 보고 가능한 날을 바로 누르면 돼요.</div>
+    <div class="card">
+      <div class="label">약속 제목</div>
+      <input type="text" id="titleInput" placeholder="예: 여름 모임, 생일 파티" value="${state.newTitle}">
+    </div>
+    <button class="btn btn-primary" id="finishBtn" ${!state.newTitle.trim() ? 'disabled' : ''}>약속 만들기</button>
+    <button class="btn btn-ghost" id="backBtn">뒤로</button>
+  `;
+  document.getElementById('titleInput').oninput = (e) => {
+    state.newTitle = e.target.value;
+    document.getElementById('finishBtn').disabled = !state.newTitle.trim();
+  };
+  document.getElementById('backBtn').onclick = () => { state.stage = 'entry'; render(); };
+  document.getElementById('finishBtn').onclick = async () => {
+    const data = { title: state.newTitle.trim(), createdAt: Date.now() };
+    const ok = await saveEvent(state.code, data);
+    if(ok){
+      state.eventData = data;
+      state.stage = 'poll';
+      history.replaceState(null, '', `?code=${state.code}`);
+      listenResponses(state.code, (resp) => { state.responses = resp; render(); });
+      render();
+    }
+  };
+}
+
+function buildMonthCells(year, month){
+  const first = new Date(year, month, 1);
+  const startDow = first.getDay();
+  const daysInMonth = new Date(year, month+1, 0).getDate();
+  const cells = [];
+  for(let i=0;i<startDow;i++) cells.push(null);
+  for(let d=1; d<=daysInMonth; d++) cells.push(d);
+  return cells;
+}
+
+function renderPoll(){
+  const ev = state.eventData;
+  const respondents = Object.keys(state.responses);
+  const dateSet = new Set();
+  respondents.forEach(name => (state.responses[name]||[]).forEach(d => dateSet.add(d)));
+  const counts = {};
+  dateSet.forEach(d => counts[d] = []);
+  respondents.forEach(name => (state.responses[name]||[]).forEach(d => counts[d].push(name)));
+  const sortedDates = [...dateSet].sort((a,b) => counts[b].length - counts[a].length || a.localeCompare(b));
+  const topCount = sortedDates.length ? counts[sortedDates[0]].length : 0;
+  const cells = buildMonthCells(state.viewYear, state.viewMonth);
+
+  app.innerHTML = `
+    <div class="eyebrow">약속 조율 중</div>
+    <h1>${ev.title}</h1>
+    <div class="code-badge">
+      <span style="font-size:12px; color:var(--muted);">공유 코드</span>
+      <span class="code">${state.code}</span>
+      <button class="copy" id="copyBtn">링크 복사</button>
+    </div>
+    <div class="status"><span class="dot"></span> 실시간 동기화 중 · 응답 ${respondents.length}명</div>
+
+    <div class="card">
+      <div class="label">내 이름</div>
+      <div class="row-gap">
+        <input type="text" id="nameInput" placeholder="이름 입력" value="${state.myName}">
+        <button class="btn ${state.myNameSaved ? 'btn-ghost' : 'btn-primary'}" id="nameSaveBtn">${state.myNameSaved ? '이름 저장됨 ✓' : '이름 저장'}</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="cal-header">
+        <div class="cal-title">${state.viewYear}년 ${state.viewMonth+1}월</div>
+        <div class="cal-nav"><button id="prevBtn">‹</button><button id="nextBtn">›</button></div>
+      </div>
+      <div class="cal-grid">
+        ${DOW.map(d => `<div class="cal-dow">${d}</div>`).join('')}
+        ${cells.map(d => {
+          if(d === null) return `<div class="cal-cell out"></div>`;
+          const iso = isoOf(state.viewYear, state.viewMonth, d);
+          const cellDate = new Date(state.viewYear, state.viewMonth, d);
+          const isPast = cellDate < today;
+          const cnt = counts[iso] ? counts[iso].length : 0;
+          const ratio = respondents.length ? cnt/respondents.length : 0;
+          const bg = cnt > 0 ? heatColor(ratio) : '';
+          const sel = state.mySelected.has(iso);
+          return `<div class="cal-cell ${isPast ? 'past' : ''} ${sel ? 'selected' : ''}" data-iso="${isPast ? '' : iso}" style="${bg ? `background:${bg};` : ''}">
+            <span>${d}</span>${cnt > 0 ? `<span class="cnt">${cnt}</span>` : ''}
+          </div>`;
+        }).join('')}
+      </div>
+      <div class="legend">
+        <span class="sw" style="background:var(--cold);"></span> 없음
+        <span class="sw" style="background:var(--amber); margin-left:8px;"></span> 일부
+        <span class="sw" style="background:var(--hot); margin-left:8px;"></span> 대부분
+        <span class="sw" style="background:transparent; border:2px solid var(--green); margin-left:8px;"></span> 내가 선택함
+      </div>
+      <button class="btn btn-primary" id="saveBtn" ${!state.myNameSaved ? 'disabled' : ''}>
+        ${state.saved ? '저장됨 ✓ (다시 눌러 수정)' : '내 일정 저장하기'}
+      </button>
+    </div>
+
+    <div class="divider"></div>
+    <div class="label" style="margin-bottom:12px;">모두의 현황</div>
+    ${sortedDates.length === 0 ? '<div class="empty">아직 아무도 날짜를 고르지 않았어요</div>' :
+      sortedDates.map((d,i) => {
+        const names = counts[d];
+        const isTop = i===0 && names.length>0 && names.length===topCount && topCount>1;
+        return `
+          <div class="result-row">
+            <div class="result-top">
+              <div class="result-date">${fmtShort(d)} ${isTop ? '<span class="best-badge">🔥 최적</span>' : ''}</div>
+              <div class="result-count">${names.length}명 가능</div>
+            </div>
+            <div class="heatbar"><div class="heatfill" style="width:${respondents.length ? Math.round(names.length/respondents.length*100) : 0}%; background:${heatColor(respondents.length ? names.length/respondents.length : 0)};"></div></div>
+            <div class="avatars">${names.map(n => `<span class="avatar">${n}</span>`).join('')}</div>
+          </div>
+        `;
+      }).join('')
+    }
+  `;
+
+  document.getElementById('copyBtn').onclick = copyCode;
+  const nameInput = document.getElementById('nameInput');
+  nameInput.oninput = (e) => {
+    state.myName = e.target.value;
+    state.myNameSaved = false;
+    state.saved = false;
+    document.getElementById('nameSaveBtn').textContent = '이름 저장';
+    document.getElementById('nameSaveBtn').className = 'btn btn-primary';
+    document.getElementById('saveBtn').disabled = true;
+  };
+  document.getElementById('nameSaveBtn').onclick = () => {
+    const name = state.myName.trim();
+    if(!name) return;
+    state.myNameSaved = true;
+    const existing = state.responses[name];
+    state.mySelected = existing ? new Set(existing) : new Set();
+    render();
+  };
+  document.getElementById('prevBtn').onclick = () => {
+    state.viewMonth -= 1;
+    if(state.viewMonth < 0){ state.viewMonth = 11; state.viewYear -= 1; }
+    render();
+  };
+  document.getElementById('nextBtn').onclick = () => {
+    state.viewMonth += 1;
+    if(state.viewMonth > 11){ state.viewMonth = 0; state.viewYear += 1; }
+    render();
+  };
+  document.querySelectorAll('.cal-cell[data-iso]').forEach(cell => {
+    cell.onclick = () => {
+      const iso = cell.dataset.iso;
+      if(!iso) return;
+      if(state.mySelected.has(iso)) state.mySelected.delete(iso);
+      else state.mySelected.add(iso);
+      state.saved = false;
+      render();
+    };
+  });
+  document.getElementById('saveBtn').onclick = async () => {
+    const name = state.myName.trim();
+    if(!name) return;
+    const ok = await saveResponse(state.code, name, Array.from(state.mySelected));
+    if(ok){ state.saved = true; render(); }
+  };
+}
+
+async function init(){
+  const params = new URLSearchParams(window.location.search);
+  const codeFromUrl = params.get('code');
+  if(CONFIG_IS_SET && codeFromUrl){
+    const code = codeFromUrl.trim().toUpperCase();
+    const ev = await loadEvent(code);
+    if(ev){
+      state.code = code;
+      state.eventData = ev;
+      state.stage = 'poll';
+      listenResponses(code, (resp) => { state.responses = resp; render(); });
+      render();
+      return;
+    } else {
+      state.error = '링크의 코드를 찾을 수 없어요. 코드를 다시 확인해주세요.';
+    }
+  }
+  render();
+}
+init();
+</script>
+</body>
+</html>
