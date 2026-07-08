@@ -31,7 +31,7 @@
     min-height: 100vh;
     padding: 24px 16px 60px;
   }
-  .wrap{ max-width: 480px; margin: 0 auto; }
+  .wrap{ max-width: 480px; margin: 0 auto; position: relative; }
   .eyebrow{
     font-size: 12px; letter-spacing: 0.14em; color: var(--muted);
     text-transform: uppercase; margin-bottom: 6px; font-weight: 600;
@@ -40,11 +40,12 @@
   .sub{ color: var(--muted); font-size: 14px; margin-bottom: 28px; line-height:1.5;}
   .card{ background: var(--surface); border: 1px solid var(--line); border-radius: 18px; padding: 20px; margin-bottom: 16px; }
   .label{ font-size: 13px; color: var(--muted); margin-bottom: 8px; font-weight:600; }
-  input[type=text]{
+  input[type=text], input[type=password]{
     width: 100%; background: var(--surface-alt); border: 1px solid var(--line); color: var(--text);
     padding: 12px 14px; border-radius: 12px; font-size: 15px; font-family: var(--font);
   }
   input:focus{ outline: 2px solid var(--amber); outline-offset: 1px; }
+  input:disabled{ opacity: 0.4; cursor: not-allowed; }
   .btn{
     width: 100%; padding: 14px; border-radius: 12px; border: none; font-size: 15px; font-weight: 700;
     font-family: var(--font); cursor: pointer; margin-top: 10px; transition: transform 0.08s ease, opacity 0.15s ease;
@@ -52,13 +53,17 @@
   .btn:active{ transform: scale(0.98); }
   .btn-primary{ background: linear-gradient(135deg, var(--amber), var(--hot)); color: #1a1200; }
   .btn-ghost{ background: var(--surface-alt); color: var(--text); border: 1px solid var(--line); }
+  
+  .btn-success{ background: var(--green); color: #10121a; margin-top: 0; }
+  .btn-danger{ background: var(--hot); color: var(--text); margin-top: 0; }
+  
   .btn:disabled{ opacity: 0.4; cursor: not-allowed; }
   .row-gap{ display:flex; gap: 8px; }
   .row-gap input{ flex:1; }
   .row-gap .btn{ width: auto; padding: 0 18px; margin-top:0; }
   .code-badge{
     display:inline-flex; align-items:center; gap:10px; background: var(--surface-alt);
-    border: 1px dashed var(--amber); padding: 10px 16px; border-radius: 14px; margin-bottom: 18px;
+    border: 1px dashed var(--amber); padding: 10px 16px; border-radius: 14px;
   }
   .code-badge .code{ font-size: 20px; font-weight: 800; letter-spacing: 0.08em; color: var(--amber); }
   .code-badge .copy{ background:none; border:none; color:var(--muted); font-size:12px; cursor:pointer; text-decoration:underline; }
@@ -111,10 +116,6 @@
 <div class="wrap" id="app"></div>
 
 <script>
-/* ============================================================
-   1) 아래 firebaseConfig 를 본인 Firebase 프로젝트 값으로 교체하세요.
-      Firebase 콘솔 > 프로젝트 설정 > 내 앱 > SDK 설정 및 구성 에서 복사
-   ============================================================ */
 const firebaseConfig = {
   apiKey: "AIzaSyDYdqHWmtVy4POkTgZl-6moNLeLMskrQnw",
   authDomain: "rimson-8eb47.firebaseapp.com",
@@ -136,23 +137,38 @@ const app = document.getElementById('app');
 const today = new Date();
 today.setHours(0,0,0,0);
 
+function getDeviceUuid() {
+  let uuid = localStorage.getItem('meet_device_uuid');
+  if(!uuid){
+    uuid = 'dev_' + Math.random().toString(36).substring(2, 15) + Date.now().toString(36);
+    localStorage.setItem('meet_device_uuid', uuid);
+  }
+  return uuid;
+}
+
 let state = {
   stage: 'entry',
   code: '',
   joinCodeInput: '',
   eventData: null,
   newTitle: '',
-  responses: {},
+  responses: {}, // 구조 전환: { deviceUuid: { name: '...', dates: [...] } }
   myName: '',
   myNameSaved: false,
   mySelected: new Set(),
   error: '',
   saved: false,
   viewYear: today.getFullYear(),
-  viewMonth: today.getMonth()
+  viewMonth: today.getMonth(),
+  isFinalizing: false,
+  isAdminAuthenticated: false,
+  adminEvents: null,
+  adminError: '',
+  deviceUuid: getDeviceUuid()
 };
 
 let responsesListenerRef = null;
+let eventListenerRef = null;
 const DOW = ['일','월','화','수','목','금','토'];
 
 function isoOf(y,m,d){
@@ -172,18 +188,14 @@ function saveEvent(code, data){
   return db.ref(`events/${code}`).set(data).then(()=>true).catch(()=>false);
 }
 function saveResponse(code, name, dates){
-  // 이름에 . # $ [ ] 같은 문자가 있으면 Firebase 키로 못 쓰므로 안전한 키로 인코딩
-  const key = encodeURIComponent(name);
-  return db.ref(`responses/${code}/${key}`).set({ name, dates }).then(()=>true).catch(()=>false);
+  return db.ref(`responses/${code}/${state.deviceUuid}`).set({ name, dates }).then(()=>true).catch(()=>false);
 }
 function listenResponses(code, cb){
   if(responsesListenerRef) responsesListenerRef.off();
   responsesListenerRef = db.ref(`responses/${code}`);
   responsesListenerRef.on('value', snap => {
     const val = snap.val() || {};
-    const out = {};
-    Object.values(val).forEach(entry => { out[entry.name] = entry.dates || []; });
-    cb(out);
+    cb(val);
   });
 }
 
@@ -212,9 +224,100 @@ function fmtShort(iso){
   const d = new Date(iso+'T00:00:00');
   return `${d.getMonth()+1}/${d.getDate()} (${DOW[d.getDay()]})`;
 }
+function fmtLong(iso){
+  const d = new Date(iso+'T00:00:00');
+  return `${d.getFullYear()}년 ${d.getMonth()+1}월 ${d.getDate()}일 (${DOW[d.getDay()]})`;
+}
+
+function goHome(){
+  if(responsesListenerRef) { responsesListenerRef.off(); responsesListenerRef = null; }
+  if(eventListenerRef) { eventListenerRef.off(); eventListenerRef = null; }
+  state.stage = 'entry';
+  state.code = '';
+  state.joinCodeInput = '';
+  state.eventData = null;
+  state.responses = {};
+  state.myName = '';
+  state.myNameSaved = false;
+  state.mySelected = new Set();
+  state.saved = false;
+  state.isFinalizing = false;
+  history.replaceState(null, '', window.location.pathname);
+  render();
+}
+
+async function enterRoom(code) {
+  state.error = '';
+  const ev = await loadEvent(code);
+  if(!ev){
+    state.error = '존재하지 않는 코드예요. 다시 확인해주세요.';
+    render();
+    return;
+  }
+
+  if(ev.finalDate){
+    const finalDateObj = new Date(ev.finalDate + 'T00:00:00');
+    const expireDateObj = new Date(finalDateObj);
+    expireDateObj.setDate(expireDateObj.getDate() + 1);
+    expireDateObj.setHours(0,0,0,0);
+
+    if(Date.now() >= expireDateObj.getTime()){
+      await db.ref(`events/${code}`).remove();
+      await db.ref(`responses/${code}`).remove();
+      alert('확정된 약속 날짜가 지나 방이 자동으로 파기되었습니다.');
+      goHome();
+      return;
+    }
+  }
+
+  const oneMonthMs = 30 * 24 * 60 * 60 * 1000;
+  const lastTime = ev.lastAccessedAt || ev.createdAt || 0;
+  if(!ev.finalDate && (Date.now() - lastTime > oneMonthMs)){
+    await db.ref(`events/${code}`).remove();
+    await db.ref(`responses/${code}`).remove();
+    alert('확정일이 지정되지 않은 상태로 1개월간 이용하지 않아 방이 자동 파기되었습니다.');
+    goHome();
+    return;
+  }
+
+  await db.ref(`events/${code}`).update({ lastAccessedAt: Date.now() });
+  ev.lastAccessedAt = Date.now();
+
+  state.code = code;
+  state.eventData = ev;
+  state.stage = 'poll';
+  state.isFinalizing = false;
+  history.replaceState(null, '', `?code=${code}`);
+  
+  listenResponses(code, (resp) => {
+    state.responses = resp;
+    
+    // 이 기기 식별자에 연결된 투표 기록이 이미 DB에 있다면 자동으로 로컬 상태 복구
+    if(resp[state.deviceUuid] && !state.myNameSaved) {
+      state.myName = resp[state.deviceUuid].name;
+      state.myNameSaved = true;
+      state.mySelected = new Set(resp[state.deviceUuid].dates || []);
+    }
+    
+    render();
+  });
+
+  if(eventListenerRef) eventListenerRef.off();
+  eventListenerRef = db.ref(`events/${code}`);
+  eventListenerRef.on('value', snap => {
+    const updatedEv = snap.val();
+    if(updatedEv) {
+      state.eventData = updatedEv;
+      render();
+    }
+  });
+
+  render();
+}
 
 function render(){
   if(!CONFIG_IS_SET){ return renderNoConfig(); }
+  if(state.stage === 'admin') return renderAdmin();
   if(state.stage === 'entry') return renderEntry();
   if(state.stage === 'createTitle') return renderCreate();
   if(state.stage === 'poll') return renderPoll();
@@ -226,7 +329,6 @@ function renderNoConfig(){
     <h1>Firebase 설정이 안 되어 있어요</h1>
     <div class="setup-warning">
       코드 상단의 <b>firebaseConfig</b> 값을 본인 Firebase 프로젝트 값으로 바꿔야 동작해요.
-      Firebase 콘솔 → 프로젝트 설정 → 내 앱 → SDK 설정 및 구성에서 복사해서 붙여넣으세요.
     </div>
   `;
 }
@@ -248,6 +350,10 @@ function renderEntry(){
       </div>
       ${state.error ? `<div class="sub" style="color:var(--hot); margin-top:8px;">${state.error}</div>` : ''}
     </div>
+    <div class="divider"></div>
+    <div style="text-align: center;">
+      <button class="btn btn-ghost" id="adminModeBtn" style="width:auto; font-size:12px; padding:6px 16px; border-radius:10px; margin-top:0;">관리자 모드</button>
+    </div>
   `;
   document.getElementById('createBtn').onclick = () => {
     state.code = genCode();
@@ -258,18 +364,10 @@ function renderEntry(){
   document.getElementById('joinBtn').onclick = async () => {
     const code = state.joinCodeInput.trim().toUpperCase();
     if(!code) return;
-    state.error = '';
-    const ev = await loadEvent(code);
-    if(!ev){
-      state.error = '존재하지 않는 코드예요. 다시 확인해주세요.';
-      render();
-      return;
-    }
-    state.code = code;
-    state.eventData = ev;
-    state.stage = 'poll';
-    history.replaceState(null, '', `?code=${code}`);
-    listenResponses(code, (resp) => { state.responses = resp; render(); });
+    await enterRoom(code);
+  };
+  document.getElementById('adminModeBtn').onclick = () => {
+    state.stage = 'admin';
     render();
   };
 }
@@ -292,14 +390,14 @@ function renderCreate(){
   };
   document.getElementById('backBtn').onclick = () => { state.stage = 'entry'; render(); };
   document.getElementById('finishBtn').onclick = async () => {
-    const data = { title: state.newTitle.trim(), createdAt: Date.now() };
+    const data = { 
+      title: state.newTitle.trim(), 
+      createdAt: Date.now(),
+      lastAccessedAt: Date.now()
+    };
     const ok = await saveEvent(state.code, data);
     if(ok){
-      state.eventData = data;
-      state.stage = 'poll';
-      history.replaceState(null, '', `?code=${state.code}`);
-      listenResponses(state.code, (resp) => { state.responses = resp; render(); });
-      render();
+      await enterRoom(state.code);
     }
   };
 }
@@ -316,31 +414,76 @@ function buildMonthCells(year, month){
 
 function renderPoll(){
   const ev = state.eventData;
-  const respondents = Object.keys(state.responses);
+  if(!ev) return;
+  
+  const respList = Object.values(state.responses); // [{name: '...', dates: [...]}, ...]
+  const respondentsNames = respList.map(r => r.name);
+  
   const dateSet = new Set();
-  respondents.forEach(name => (state.responses[name]||[]).forEach(d => dateSet.add(d)));
+  respList.forEach(r => (r.dates||[]).forEach(d => dateSet.add(d)));
+  
   const counts = {};
   dateSet.forEach(d => counts[d] = []);
-  respondents.forEach(name => (state.responses[name]||[]).forEach(d => counts[d].push(name)));
+  respList.forEach(r => (r.dates||[]).forEach(d => counts[d].push(r.name)));
+  
   const sortedDates = [...dateSet].sort((a,b) => counts[b].length - counts[a].length || a.localeCompare(b));
   const topCount = sortedDates.length ? counts[sortedDates[0]].length : 0;
   const cells = buildMonthCells(state.viewYear, state.viewMonth);
 
+  const isDetermined = !!ev.finalDate;
+  const isCellDisabled = !state.myNameSaved || isDetermined;
+
   app.innerHTML = `
-    <div class="eyebrow">약속 조율 중</div>
-    <h1>${ev.title}</h1>
-    <div class="code-badge">
-      <span style="font-size:12px; color:var(--muted);">공유 코드</span>
-      <span class="code">${state.code}</span>
-      <button class="copy" id="copyBtn">링크 복사</button>
+    <div style="position: absolute; top: 0px; right: 0px;">
+      <button id="homeBtn" style="background: none; border: none; font-size: 22px; cursor: pointer; padding: 4px;" title="홈으로">🏠</button>
     </div>
-    <div class="status"><span class="dot"></span> 실시간 동기화 중 · 응답 ${respondents.length}명</div>
+
+    <div class="eyebrow">${isDetermined ? '날짜 확정 완료' : '약속 조율 중'}</div>
+    <h1>${ev.title}</h1>
+    
+    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 18px; gap: 12px; flex-wrap: wrap;">
+      <div class="code-badge" style="margin-bottom: 0;">
+        <span style="font-size:12px; color:var(--muted);">공유 코드</span>
+        <span class="code">${state.code}</span>
+        <button class="copy" id="copyBtn">링크 복사</button>
+      </div>
+      <div style="display: flex; gap: 6px;">
+        <button class="btn btn-success" id="completeBtn" style="width: auto; padding: 8px 14px; font-size: 13px; height: 38px; border-radius: 12px;" ${isDetermined ? 'disabled' : ''}>확정</button>
+        <button class="btn btn-danger" id="deleteRoomBtn" style="width: auto; padding: 8px 14px; font-size: 13px; height: 38px; border-radius: 12px;">삭제</button>
+      </div>
+    </div>
+    
+    <div class="status" style="margin-bottom: 6px;"><span class="dot"></span> 실시간 동기화 중 · 응답 ${respList.length}명</div>
+    <div style="font-size: 12px; color: var(--muted); margin-bottom: 18px; background: var(--surface-alt); padding: 8px 12px; border-radius: 10px; border: 1px solid var(--line); line-height: 1.4;">
+      <b>투표 진행한 사람:</b> ${respondentsNames.length > 0 ? respondentsNames.join(', ') : '아직 없음'}
+    </div>
+
+    ${isDetermined ? `
+      <div style="background: rgba(52, 211, 153, 0.15); border: 1px solid var(--green); color: var(--green); padding: 14px; border-radius: 14px; font-size: 15px; margin-bottom: 18px; text-align: center; font-weight: 800; line-height: 1.5;">
+        <div>📌 약속 확정 완료: ${fmtLong(ev.finalDate)}
+        <button id="reopenBtn" style="background:none; border:none; color:var(--muted); font-size:11px; margin-left:10px; cursor:pointer; text-decoration:underline;">변경</button></div>
+        <div style="font-size: 12px; color: var(--muted); font-weight: 500; margin-top: 6px;">※ 해당 약속 날짜 다음 날에 방이 자동으로 파기됩니다.</div>
+      </div>
+    ` : ''}
+
+    ${state.isFinalizing && !isDetermined ? `
+      <div class="card" style="border-color: var(--amber);">
+        <div class="label" style="color:var(--amber);">최종 약속 날짜 선택</div>
+        <select id="finalDateSelect" style="width: 100%; background: var(--surface-alt); border: 1px solid var(--line); color: var(--text); padding: 10px; border-radius: 10px; margin-bottom: 12px; font-family: var(--font);">
+          ${sortedDates.length === 0 ? '<option value="">투표된 날짜가 없습니다</option>' : sortedDates.map(d => `<option value="${d}">${fmtLong(d)} (${counts[d].length}명 참여)</option>`).join('')}
+        </select>
+        <div style="display:flex; gap:6px;">
+          <button class="btn btn-primary" id="confirmFinalBtn" style="flex:1; margin-top:0;" ${sortedDates.length === 0 ? 'disabled' : ''}>확정하기</button>
+          <button class="btn btn-ghost" id="cancelFinalBtn" style="flex:1; margin-top:0;">취소</button>
+        </div>
+      </div>
+    ` : ''}
 
     <div class="card">
       <div class="label">내 이름</div>
       <div class="row-gap">
-        <input type="text" id="nameInput" placeholder="이름 입력" value="${state.myName}">
-        <button class="btn ${state.myNameSaved ? 'btn-ghost' : 'btn-primary'}" id="nameSaveBtn">${state.myNameSaved ? '이름 저장됨 ✓' : '이름 저장'}</button>
+        <input type="text" id="nameInput" placeholder="이름 입력" value="${state.myName}" ${isDetermined ? 'disabled' : ''}>
+        <button class="btn ${state.myNameSaved ? 'btn-ghost' : 'btn-primary'}" id="nameSaveBtn" ${isDetermined ? 'disabled' : ''}>${state.myNameSaved ? '이름 저장됨 ✓' : '이름 저장'}</button>
       </div>
     </div>
 
@@ -357,10 +500,14 @@ function renderPoll(){
           const cellDate = new Date(state.viewYear, state.viewMonth, d);
           const isPast = cellDate < today;
           const cnt = counts[iso] ? counts[iso].length : 0;
-          const ratio = respondents.length ? cnt/respondents.length : 0;
+          const ratio = respList.length ? cnt/respList.length : 0;
           const bg = cnt > 0 ? heatColor(ratio) : '';
           const sel = state.mySelected.has(iso);
-          return `<div class="cal-cell ${isPast ? 'past' : ''} ${sel ? 'selected' : ''}" data-iso="${isPast ? '' : iso}" style="${bg ? `background:${bg};` : ''}">
+          
+          const targetIso = (isPast || isCellDisabled) ? '' : iso;
+          const disabledStyle = isCellDisabled ? 'opacity: 0.4; cursor: not-allowed;' : '';
+
+          return `<div class="cal-cell ${isPast ? 'past' : ''} ${sel ? 'selected' : ''}" data-iso="${targetIso}" style="${bg ? `background:${bg};` : ''} ${disabledStyle}">
             <span>${d}</span>${cnt > 0 ? `<span class="cnt">${cnt}</span>` : ''}
           </div>`;
         }).join('')}
@@ -371,7 +518,7 @@ function renderPoll(){
         <span class="sw" style="background:var(--hot); margin-left:8px;"></span> 대부분
         <span class="sw" style="background:transparent; border:2px solid var(--green); margin-left:8px;"></span> 내가 선택함
       </div>
-      <button class="btn btn-primary" id="saveBtn" ${!state.myNameSaved ? 'disabled' : ''}>
+      <button class="btn btn-primary" id="saveBtn" ${!state.myNameSaved || isDetermined ? 'disabled' : ''}>
         ${state.saved ? '저장됨 ✓ (다시 눌러 수정)' : '내 일정 저장하기'}
       </button>
     </div>
@@ -385,10 +532,10 @@ function renderPoll(){
         return `
           <div class="result-row">
             <div class="result-top">
-              <div class="result-date">${fmtShort(d)} ${isTop ? '<span class="best-badge">🔥 최적</span>' : ''}</div>
+              <div class="result-date">${fmtLong(d)} ${isTop ? '<span class="best-badge">🔥 최적</span>' : ''}</div>
               <div class="result-count">${names.length}명 가능</div>
             </div>
-            <div class="heatbar"><div class="heatfill" style="width:${respondents.length ? Math.round(names.length/respondents.length*100) : 0}%; background:${heatColor(respondents.length ? names.length/respondents.length : 0)};"></div></div>
+            <div class="heatbar"><div class="heatfill" style="width:${respList.length ? Math.round(names.length/respList.length*100) : 0}%; background:${heatColor(respList.length ? names.length/respList.length : 0)};"></div></div>
             <div class="avatars">${names.map(n => `<span class="avatar">${n}</span>`).join('')}</div>
           </div>
         `;
@@ -397,6 +544,47 @@ function renderPoll(){
   `;
 
   document.getElementById('copyBtn').onclick = copyCode;
+  document.getElementById('homeBtn').onclick = goHome;
+  
+  document.getElementById('completeBtn').onclick = () => {
+    state.isFinalizing = true;
+    render();
+  };
+
+  document.getElementById('deleteRoomBtn').onclick = async () => {
+    if(confirm('정말 삭제하겠습니까?')){
+      await db.ref(`events/${state.code}`).remove();
+      await db.ref(`responses/${state.code}`).remove();
+      alert('방이 완전히 삭제되었습니다.');
+      goHome();
+    }
+  };
+
+  const confirmFinalBtn = document.getElementById('confirmFinalBtn');
+  if(confirmFinalBtn){
+    confirmFinalBtn.onclick = async () => {
+      const selectedIso = document.getElementById('finalDateSelect').value;
+      if(!selectedIso) return;
+      await db.ref(`events/${state.code}/finalDate`).set(selectedIso);
+      state.isFinalizing = false;
+    };
+  }
+
+  const cancelFinalBtn = document.getElementById('cancelFinalBtn');
+  if(cancelFinalBtn){
+    cancelFinalBtn.onclick = () => {
+      state.isFinalizing = false;
+      render();
+    };
+  }
+
+  const reopenBtn = document.getElementById('reopenBtn');
+  if(reopenBtn){
+    reopenBtn.onclick = async () => {
+      await db.ref(`events/${state.code}/finalDate`).remove();
+    };
+  }
+
   const nameInput = document.getElementById('nameInput');
   nameInput.oninput = (e) => {
     state.myName = e.target.value;
@@ -410,8 +598,6 @@ function renderPoll(){
     const name = state.myName.trim();
     if(!name) return;
     state.myNameSaved = true;
-    const existing = state.responses[name];
-    state.mySelected = existing ? new Set(existing) : new Set();
     render();
   };
   document.getElementById('prevBtn').onclick = () => {
@@ -442,24 +628,106 @@ function renderPoll(){
   };
 }
 
+function renderAdmin(){
+  if(!state.isAdminAuthenticated){
+    app.innerHTML = `
+      <div class="eyebrow">시스템 관리</div>
+      <h1>관리자 로그인</h1>
+      <div class="card">
+        <div class="label">비밀번호 입력</div>
+        <input type="password" id="adminPwInput" placeholder="비밀번호 입력">
+        <button class="btn btn-primary" id="adminLoginBtn" style="margin-top:14px;">로그인</button>
+        <button class="btn btn-ghost" id="adminBackBtn" style="margin-top:8px;">돌아가기</button>
+      </div>
+      ${state.adminError ? `<div class="sub" style="color:var(--hot); margin-top:8px;">${state.adminError}</div>` : ''}
+    `;
+    document.getElementById('adminLoginBtn').onclick = () => {
+      const pw = document.getElementById('adminPwInput').value;
+      if(pw === '1211'){
+        state.isAdminAuthenticated = true;
+        state.adminError = '';
+        loadAdminEvents();
+      } else {
+        state.adminError = '비밀번호가 일치하지 않습니다.';
+        render();
+      }
+    };
+    document.getElementById('adminBackBtn').onclick = () => { state.stage = 'entry'; render(); };
+    return;
+  }
+
+  const eventsList = state.adminEvents ? Object.keys(state.adminEvents).map(code => ({
+    code,
+    ...state.adminEvents[code]
+  })).sort((a,b) => (b.lastAccessedAt || b.createdAt || 0) - (a.lastAccessedAt || a.createdAt || 0)) : [];
+
+  app.innerHTML = `
+    <div class="eyebrow">관리자 페이지</div>
+    <h1>전체 약속 방 관리</h1>
+    <div class="sub">방 정보 영역을 클릭하면 해당 방으로 바로 입장할 수 있습니다.</div>
+    
+    <button class="btn btn-ghost" id="adminLogoutBtn" style="margin-bottom:16px;">관리자 로그아웃</button>
+
+    ${eventsList.length === 0 ? '<div class="empty">생성된 약속 방이 존재하지 않습니다.</div>' :
+      eventsList.map(ev => {
+        const accessTime = ev.lastAccessedAt ? new Date(ev.lastAccessedAt).toLocaleString('ko-KR') : (ev.createdAt ? new Date(ev.createdAt).toLocaleString('ko-KR') : '기록 없음');
+        return `
+          <div class="card" style="display:flex; justify-content:space-between; align-items:center; gap:12px; padding:16px;">
+            <div class="admin-info-area" data-code="${ev.code}" style="flex:1; min-width:0; cursor:pointer;" title="해당 약속 방 입장">
+              <div style="font-weight:800; font-size:16px; color:var(--amber);">${ev.code}</div>
+              <div style="font-weight:600; font-size:14px; margin:4px 0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${ev.title || '제목 없음'}</div>
+              <div style="font-size:11px; color:var(--muted); line-height:1.3;">최종 접속: ${accessTime}</div>
+            </div>
+            <button class="btn btn-ghost admin-del-btn" data-code="${ev.code}" style="width:auto; margin-top:0; padding:8px 14px; border-color:var(--hot); color:var(--hot); font-size:13px; border-radius:10px;">삭제</button>
+          </div>
+        `;
+      }).join('')
+    }
+  `;
+
+  document.getElementById('adminLogoutBtn').onclick = () => {
+    state.isAdminAuthenticated = false;
+    state.adminEvents = null;
+    state.stage = 'entry';
+    render();
+  };
+
+  document.querySelectorAll('.admin-info-area').forEach(area => {
+    area.onclick = async () => {
+      const code = area.dataset.code;
+      await enterRoom(code);
+    };
+  });
+
+  document.querySelectorAll('.admin-del-btn').forEach(btn => {
+    btn.onclick = async (e) => {
+      e.stopPropagation();
+      const code = btn.dataset.code;
+      if(confirm(`[${code}] 약속 방의 모든 데이터가 DB에서 영구 삭제됩니다. 진행하시겠습니까?`)){
+        await db.ref(`events/${code}`).remove();
+        await db.ref(`responses/${code}`).remove();
+        loadAdminEvents();
+      }
+    };
+  });
+}
+
+function loadAdminEvents(){
+  db.ref('events').once('value').then(snap => {
+    state.adminEvents = snap.val() || {};
+    render();
+  });
+}
+
 async function init(){
   const params = new URLSearchParams(window.location.search);
   const codeFromUrl = params.get('code');
   if(CONFIG_IS_SET && codeFromUrl){
     const code = codeFromUrl.trim().toUpperCase();
-    const ev = await loadEvent(code);
-    if(ev){
-      state.code = code;
-      state.eventData = ev;
-      state.stage = 'poll';
-      listenResponses(code, (resp) => { state.responses = resp; render(); });
-      render();
-      return;
-    } else {
-      state.error = '링크의 코드를 찾을 수 없어요. 코드를 다시 확인해주세요.';
-    }
+    await enterRoom(code);
+  } else {
+    render();
   }
-  render();
 }
 init();
 </script>
