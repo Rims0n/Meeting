@@ -151,6 +151,7 @@ let state = {
   joinCodeInput: '',
   eventData: null,
   newTitle: '',
+  newRoomPw: '', // 방 생성용 삭제 비밀번호 상태 추가
   responses: {},
   myName: '',
   myNameSaved: false,
@@ -215,7 +216,6 @@ function copyCode(e){
       if(btn){ const orig = btn.textContent; btn.textContent = '복사됨!'; setTimeout(()=>{ btn.textContent = orig; }, 1500); }
     }).catch(()=>{});
   } else {
-    // Fallback 복사 방식 코드 추가
     const textarea = document.createElement('textarea');
     textarea.value = url;
     textarea.style.position = 'fixed';
@@ -247,6 +247,13 @@ function fmtLong(iso){
   return `${d.getFullYear()}년 ${d.getMonth()+1}월 ${d.getDate()}일 (${DOW[d.getDay()]})`;
 }
 
+function validateCreateBtn(){
+  const titleOk = !!state.newTitle.trim();
+  const pwOk = /^\d{4}$/.test(state.newRoomPw.trim());
+  const btn = document.getElementById('finishBtn');
+  if(btn) btn.disabled = !(titleOk && pwOk);
+}
+
 function goHome(){
   if(responsesListenerRef) { responsesListenerRef.off(); responsesListenerRef = null; }
   if(eventListenerRef) { eventListenerRef.off(); eventListenerRef = null; }
@@ -260,6 +267,8 @@ function goHome(){
   state.mySelected = new Set();
   state.saved = false;
   state.isFinalizing = false;
+  state.newTitle = '';
+  state.newRoomPw = '';
   history.replaceState(null, '', window.location.pathname);
   render();
 }
@@ -392,23 +401,39 @@ function renderEntry(){
 function renderCreate(){
   app.innerHTML = `
     <div class="eyebrow">약속 코드: ${state.code}</div>
-    <h1>약속 제목을 정해주세요</h1>
+    <h1>약속 정보 설정</h1>
     <div class="sub">날짜는 따로 정하지 않아도 돼요. 다음 화면에서 각자 달력을 보고 가능한 날을 바로 누르면 돼요.</div>
     <div class="card">
       <div class="label">약속 제목</div>
-      <input type="text" id="titleInput" placeholder="예: 여름 모임, 생일 파티" value="${state.newTitle}">
+      <input type="text" id="titleInput" placeholder="예: 여름 모임, 생일 파티" value="${state.newTitle}" style="margin-bottom:16px;">
+      
+      <div class="label">방 삭제 비밀번호 (숫자 4자리)</div>
+      <input type="password" id="roomPwInput" placeholder="예: 1234" maxlength="4" inputmode="numeric" pattern="[0-9]*" value="${state.newRoomPw}">
     </div>
-    <button class="btn btn-primary" id="finishBtn" ${!state.newTitle.trim() ? 'disabled' : ''}>약속 만들기</button>
+    <button class="btn btn-primary" id="finishBtn" disabled>약속 만들기</button>
     <button class="btn btn-ghost" id="backBtn">뒤로</button>
   `;
-  document.getElementById('titleInput').oninput = (e) => {
+  
+  const titleInput = document.getElementById('titleInput');
+  const roomPwInput = document.getElementById('roomPwInput');
+
+  titleInput.oninput = (e) => {
     state.newTitle = e.target.value;
-    document.getElementById('finishBtn').disabled = !state.newTitle.trim();
+    validateCreateBtn();
   };
+  roomPwInput.oninput = (e) => {
+    state.newRoomPw = e.target.value.replace(/[^0-9]/g, ''); // 숫자 외 입력 제한
+    e.target.value = state.newRoomPw;
+    validateCreateBtn();
+  };
+
+  validateCreateBtn();
+
   document.getElementById('backBtn').onclick = () => { state.stage = 'entry'; render(); };
   document.getElementById('finishBtn').onclick = async () => {
     const data = { 
       title: state.newTitle.trim(), 
+      roomPw: state.newRoomPw.trim(), // DB 비밀번호 필드 추가
       createdAt: Date.now(),
       lastAccessedAt: Date.now()
     };
@@ -569,11 +594,19 @@ function renderPoll(){
   };
 
   document.getElementById('deleteRoomBtn').onclick = async () => {
-    if(confirm('정말 삭제하겠습니까?')){
+    const inputPw = prompt('방을 삭제하려면 설정된 비밀번호(숫자 4자리)를 입력하세요:');
+    if (inputPw === null) return; // 취소 버튼
+
+    const targetPw = ev.roomPw ? String(ev.roomPw).trim() : '';
+    
+    // 이전 버전 방 폭파 대응용 예외처리 (구버전 방은 공백 입력 시 삭제 허용)
+    if (inputPw.trim() === targetPw) {
       await db.ref(`events/${state.code}`).remove();
       await db.ref(`responses/${state.code}`).remove();
       alert('방이 완전히 삭제되었습니다.');
       goHome();
+    } else {
+      alert('비밀번호가 일치하지 않습니다. 삭제할 수 없습니다.');
     }
   };
 
@@ -720,7 +753,7 @@ function renderAdmin(){
     btn.onclick = async (e) => {
       e.stopPropagation();
       const code = btn.dataset.code;
-      if(confirm(`[${code}] 약속 방의 모든 데이터가 DB에서 영구 삭제됩니다. 진행하시겠습니까?`)){
+      if(confirm(`[${code}] 관리자 권한으로 비밀번호 없이 무조건 삭제합니다. 진행하시겠습니까?`)){
         await db.ref(`events/${code}`).remove();
         await db.ref(`responses/${code}`).remove();
         loadAdminEvents();
