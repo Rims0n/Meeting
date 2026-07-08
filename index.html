@@ -5,7 +5,6 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>언제 만날까?</title>
 
-<!-- Firebase SDK -->
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
 
@@ -66,7 +65,7 @@
     border: 1px dashed var(--amber); padding: 10px 16px; border-radius: 14px;
   }
   .code-badge .code{ font-size: 20px; font-weight: 800; letter-spacing: 0.08em; color: var(--amber); }
-  .code-badge .copy{ background:none; border:none; color:var(--muted); font-size:12px; cursor:pointer; text-decoration:underline; }
+  .code-badge .copy{ background:none; border:none; color:var(--muted); font-size:12px; cursor:pointer; text-decoration:underline; padding: 4px; }
   .status{ display:flex; align-items:center; gap:6px; font-size:12px; color: var(--muted); margin-bottom:18px; }
   .dot{ width:7px; height:7px; border-radius:50%; background:#4ade80; animation: pulse 1.6s infinite; }
   @keyframes pulse{ 0%,100%{opacity:1;} 50%{opacity:0.3;} }
@@ -152,7 +151,7 @@ let state = {
   joinCodeInput: '',
   eventData: null,
   newTitle: '',
-  responses: {}, // 구조 전환: { deviceUuid: { name: '...', dates: [...] } }
+  responses: {},
   myName: '',
   myNameSaved: false,
   mySelected: new Set(),
@@ -203,15 +202,34 @@ function shareUrl(code){
   const base = window.location.origin + window.location.pathname;
   return `${base}?code=${code}`;
 }
-function copyCode(){
+
+function copyCode(e){
+  if(e) {
+    e.preventDefault();
+    e.stopPropagation();
+  }
   const url = shareUrl(state.code);
   if(navigator.clipboard && navigator.clipboard.writeText){
     navigator.clipboard.writeText(url).then(()=>{
       const btn = document.getElementById('copyBtn');
       if(btn){ const orig = btn.textContent; btn.textContent = '복사됨!'; setTimeout(()=>{ btn.textContent = orig; }, 1500); }
     }).catch(()=>{});
+  } else {
+    // Fallback 복사 방식 코드 추가
+    const textarea = document.createElement('textarea');
+    textarea.value = url;
+    textarea.style.position = 'fixed';
+    document.body.appendChild(textarea);
+    textarea.select();
+    try {
+      document.execCommand('copy');
+      const btn = document.getElementById('copyBtn');
+      if(btn){ const orig = btn.textContent; btn.textContent = '복사됨!'; setTimeout(()=>{ btn.textContent = orig; }, 1500); }
+    } catch (err) {}
+    document.body.removeChild(textarea);
   }
 }
+
 function heatColor(ratio){
   if(ratio <= 0) return 'var(--cold)';
   const c1=[43,48,68], c2=[242,166,61], c3=[242,84,61];
@@ -292,7 +310,6 @@ async function enterRoom(code) {
   listenResponses(code, (resp) => {
     state.responses = resp;
     
-    // 이 기기 식별자에 연결된 투표 기록이 이미 DB에 있다면 자동으로 로컬 상태 복구
     if(resp[state.deviceUuid] && !state.myNameSaved) {
       state.myName = resp[state.deviceUuid].name;
       state.myNameSaved = true;
@@ -416,7 +433,7 @@ function renderPoll(){
   const ev = state.eventData;
   if(!ev) return;
   
-  const respList = Object.values(state.responses); // [{name: '...', dates: [...]}, ...]
+  const respList = Object.values(state.responses);
   const respondentsNames = respList.map(r => r.name);
   
   const dateSet = new Set();
@@ -543,7 +560,7 @@ function renderPoll(){
     }
   `;
 
-  document.getElementById('copyBtn').onclick = copyCode;
+  document.getElementById('copyBtn').onclick = (e) => copyCode(e);
   document.getElementById('homeBtn').onclick = goHome;
   
   document.getElementById('completeBtn').onclick = () => {
